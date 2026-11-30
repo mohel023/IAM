@@ -82,12 +82,12 @@ $comparison = @(foreach ($user in $source) {
     [pscustomobject]@{
         MatchKey=$key; Status=$status; SourceSam=$user.SamAccountName
         SourceDN=$user.DistinguishedName
-        TargetDN=($matches.DistinguishedName -join ' | ')
+        TargetDN=(($matches | ForEach-Object { $_.DistinguishedName }) -join ' | ')
     }
 })
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 foreach ($side in @('Source','Target')) {
-    $users = if ($side -eq 'Source') { $source } else { $targetWave }
+    $users = @(if ($side -eq 'Source') { $source } else { $targetWave })
     $rows = @($users | Select-Object SamAccountName,UserPrincipalName,Enabled,DistinguishedName,
         @{n='ContainerDN';e={Get-ContainerDN $_.DistinguishedName}})
     $rows | Export-Csv (Join-Path $OutputDirectory "$side-Users.csv") -NoTypeInformation -Encoding UTF8
