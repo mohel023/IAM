@@ -1,6 +1,11 @@
 # Comparer les utilisateurs source et destination
 
-Executer les exports separement sur un DC de chaque domaine.
+Executer les exports separement depuis un serveur membre ou un DC de chaque domaine.
+Le module ActiveDirectory (RSAT) et les droits de lecture sont requis.
+Sans -Server, le script decouvre un DC ADWS du domaine de la machine.
+Pour cibler un DC precis, ajouter -Server 'dc01.example.local'.
+La connectivite ADWS (TCP 9389) vers ce DC est necessaire.
+Le parametre Role choisit le type d'export ; il ne choisit pas le domaine.
 Source : uniquement les utilisateurs de la vague.
 Destination : tous les utilisateurs, pour distinguer compte absent et marqueur absent.
 Comptes desactives inclus. Lecture seule AD.
