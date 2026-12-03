@@ -1,7 +1,7 @@
 #requires -Modules ActiveDirectory
 <#
 .SYNOPSIS
-Export on each DC separately, then compare the CSVs offline.
+Export from a domain member or DC, then compare the CSVs offline.
 .DESCRIPTION
 Source: export marked users. Destination: export ALL users, including the marker.
 Includes disabled accounts. Does not change AD. Keep CSVs outside Git.
@@ -11,7 +11,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('Source','Destination')][string]$Role,
     [Parameter(Mandatory)][ValidatePattern('^[A-Za-z][A-Za-z0-9-]*$')][string]$Attribute,
     [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Value,
-    [Parameter(Mandatory)][string]$OutputPath
+    [Parameter(Mandatory)][string]$OutputPath,
+    [string]$Server
 )
 $ErrorActionPreference = 'Stop'
 Import-Module ActiveDirectory
@@ -24,8 +25,13 @@ function Get-ParentDN([string]$DN) {
     }
     throw "Invalid DN: $DN"
 }
-$server = $env:COMPUTERNAME
-$root = Get-ADRootDSE -Server $server
+if ([string]::IsNullOrWhiteSpace($Server)) {
+    $domain = [System.DirectoryServices.ActiveDirectory.Domain]::GetComputerDomain().Name
+    $dc = Get-ADDomainController -Discover -DomainName $domain -Service ADWS -ForceDiscover
+    $Server = [string]($dc.HostName | Select-Object -First 1)
+}
+Write-Host "Querying DC: $Server"
+$root = Get-ADRootDSE -Server $Server
 $literal = $Value.Replace('\','\5c').Replace('*','\2a').Replace('(','\28').Replace(')','\29').Replace([string][char]0,'\00')
 $filter = '(objectClass=user)'
 if ($Role -eq 'Source') { $filter = "($Attribute=$literal)" }
