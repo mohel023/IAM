@@ -325,3 +325,28 @@ Import-Csv -LiteralPath $RapportErreurs |
 Vérifier que le rapport utilisé est bien celui du dernier lot. En cas de doute, affecter explicitement DernierRapport avec Get-Item du chemin voulu. Le moteur refait les précontrôles avant toute écriture ; cette reprise est destinée aux lignes Ready de lots précédemment précontrôlés.
 
 Validation 2.1.0 : **30 assertions simulées passent** (24 précédentes + continuation après erreur d'import, journal d'erreurs, continuation après différence XML, maintien du statut Error, arrêt critique sur désactivation impossible et journal de cette erreur). Syntaxe contrôlée. Pas de nouvelle validation AD réelle.
+
+
+## Consolider tous les lots et erreurs en un seul bilan
+
+Script en lecture seule `Merge-GpoReports.ps1`. Une seule commande dans le dossier des scripts :
+
+```powershell
+.\Merge-GpoReports.ps1
+```
+
+Dossier par défaut : `D:\Project\MigrationData`. Pour un autre dossier : `-Root 'D:\AutreDossier'`. Le script lit les CSV locaux ImportNew*, Recovery* et ImportReport*, rapports principaux et erreurs, et produit **un seul fichier** `Gpo-Bilan-<date-heure>.csv`. Il affiche aussi les totaux dans la console.
+
+- Une ligne par GUID source ; rapprochement par nom uniquement si le GUID manque et si le nom correspond à un seul GUID connu.
+- Les erreurs des fichiers principaux et .errors.csv ne sont pas additionnées deux fois.
+- La dernière exécution significative prime sur Ready/Preview : une prévisualisation ultérieure ne masque pas un échec ni une réussite.
+- Une réussite plus récente remplace une ancienne erreur ; les anciens détails restent dans HistoriqueErreurs.
+- ImportesSignales inclut ImportedVerifiedStructure, ImportedReviewRequired et les anciens Imported. ImportesVerifies compte seulement ImportedVerifiedStructure.
+- InterventionRequise=Oui pour Error, Blocked, InProgress, ImportedReviewRequired, les anciens Imported non vérifiés, un nom ambigu sans GUID ou plusieurs GUID cibles ayant chacun un import signalé.
+- Une ancienne erreur sur un GUID cible remplacé ne suffit pas à marquer une intervention après un import réussi sur le nouvel objet.
+- Les lignes Ready/Preview seules sont NonTraite. Les erreurs de vérification ne sont pas comptées comme imports validés.
+- Les totaux sont répétés dans les colonnes du CSV pour permettre de conserver **un seul document**, avec noms, états, étapes, erreurs et rapports de provenance.
+
+**Limites :** la chronologie repose sur LastWriteTimeUtc des CSV. Ne pas modifier artificiellement les dates/copies ; limiter le dossier aux rapports du projet concerné ou régler Patterns. Le script établit un bilan des rapports, sans relecture AD ni validation des valeurs GPO. Le compteur concerne les GPO trouvées dans les rapports, pas l'intégralité de l'Excel si certaines n'ont jamais été rapportées.
+
+Test hors ligne passé : déduplication principal/erreur, échec résolu sur un nouveau GUID, ancienne erreur non masquée par Ready, intervention de revue et totaux.
