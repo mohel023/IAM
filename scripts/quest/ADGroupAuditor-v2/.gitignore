@@ -1,0 +1,4 @@
+# Runtime AD identity data must stay local.
+*.json
+*.jsonl
+*.csv
