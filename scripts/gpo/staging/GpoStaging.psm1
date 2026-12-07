@@ -156,7 +156,8 @@ function Invoke-GpoStaging {
         [string[]]$OnlyName,
         [string[]]$ExcludeName,
         [string]$ReportPath='.\GpoImportReport-v2.csv',
-        [switch]$Apply
+        [switch]$Apply,
+        [switch]$ContinueOnError
     )
     $ErrorActionPreference='Stop'
     Import-Module GroupPolicy -ErrorAction Stop
@@ -185,6 +186,8 @@ function Invoke-GpoStaging {
     $runId=[guid]::NewGuid().ToString()
     $fullReport=[IO.Path]::GetFullPath($ReportPath)
     if(Test-Path -LiteralPath $fullReport){throw 'Choose a NEW ReportPath; reports are never overwritten.'}
+    $errorReport=[IO.Path]::ChangeExtension($fullReport,'errors.csv')
+    if(Test-Path -LiteralPath $errorReport){throw 'Choose a NEW ReportPath; companion error report already exists.'}
     $reportDir=Split-Path -Parent $fullReport
     if(!(Test-Path -LiteralPath $reportDir)){throw 'Report parent directory must already exist.'}
     $runDir=Join-Path $reportDir ('GpoStaging-'+$runId)
@@ -221,24 +224,32 @@ function Invoke-GpoStaging {
                 Assert-StagingNoLinks $targetId $domain.DistinguishedName $rootDse.configurationNamingContext $TargetServer
             }
             elseif(@($existing | Where-Object DisplayName -eq $name).Count){throw 'Target name already exists. ImportNew will not overwrite it.'}
-            $entry=[pscustomobject]@{SourceGpoId=$sourceId;Name=$name;TargetGpoId=$targetId;BackupId=$backup.BackupId;BackupFolder=$backup.Folder;BackupHash=(Get-StagingTreeHash $backup.Folder);SourceShape=$sourceShape;Status='Ready';Detail='';SafetyBackupId='';ResultDirectory=$runDir;Stage='Preflight';ValueComparison='NotRun'}
+            $entry=[pscustomobject]@{SourceGpoId=$sourceId;Name=$name;TargetGpoId=$targetId;BackupId=$backup.BackupId;BackupFolder=$backup.Folder;BackupHash=(Get-StagingTreeHash $backup.Folder);SourceShape=$sourceShape;Status='Ready';Detail='';SafetyBackupId='';ResultDirectory=$runDir;Stage='Preflight';ValueComparison='NotRun';ErrorTimeUtc=''}
         }
-        catch{$entry=[pscustomobject]@{SourceGpoId=$sourceId;Name=$name;TargetGpoId='';BackupId='';BackupFolder='';BackupHash='';SourceShape=$null;Status='Blocked';Detail=$_.Exception.Message;SafetyBackupId='';ResultDirectory=$runDir;Stage='Preflight';ValueComparison='NotRun'}}
+        catch{$entry=[pscustomobject]@{SourceGpoId=$sourceId;Name=$name;TargetGpoId='';BackupId='';BackupFolder='';BackupHash='';SourceShape=$null;Status='Blocked';Detail=$_.Exception.Message;SafetyBackupId='';ResultDirectory=$runDir;Stage='Preflight';ValueComparison='NotRun';ErrorTimeUtc=''}}
         $pre+=,$entry
     }
     # Any preflight blocker prevents ALL writes for the selected batch.
     $blocked=@($pre | Where-Object Status -eq 'Blocked').Count
     [IO.Directory]::CreateDirectory($runDir) | Out-Null
     $writeReport={
-        $pre | Select-Object SourceGpoId,Name,TargetGpoId,BackupId,BackupHash,Status,Stage,Detail,SafetyBackupId,ValueComparison,ResultDirectory |
+        $pre | Select-Object SourceGpoId,Name,TargetGpoId,BackupId,BackupHash,Status,Stage,Detail,SafetyBackupId,ValueComparison,ResultDirectory,ErrorTimeUtc |
             Export-Csv -LiteralPath $fullReport -NoTypeInformation -Encoding UTF8 -WhatIf:$false -ErrorAction Stop
+        $errorRows=@($pre | Where-Object { $_.Status -in @('Error','Blocked') })
+        if($errorRows.Count){
+            $errorRows | Select-Object SourceGpoId,Name,TargetGpoId,BackupId,Status,Stage,Detail,ErrorTimeUtc,ResultDirectory |
+                Export-Csv -LiteralPath $errorReport -NoTypeInformation -Encoding UTF8 -WhatIf:$false -ErrorAction Stop
+        }
+        else{
+            [IO.File]::WriteAllText($errorReport,'"SourceGpoId","Name","TargetGpoId","BackupId","Status","Stage","Detail","ErrorTimeUtc","ResultDirectory"'+[Environment]::NewLine)
+        }
     }
     & $writeReport
     if($blocked){throw "$blocked blocked preflight rows. NO GPO writes performed. Report: $fullReport"}
     if(!$Apply){foreach($e in $pre){$e.Status='Preview';$e.Detail='No GPO writes. Use -Apply after reviewing this report.'};& $writeReport;return $pre | Select-Object Name,TargetGpoId,Status,Detail}
     foreach($e in $pre){
         if(!$PSCmdlet.ShouldProcess("$TargetDomain / $($e.Name) / $($e.TargetGpoId)",'Back up target, disable, import settings and verify')){$e.Status='WhatIfOrDeclined';continue}
-        $gpo=$null;$operationError=$null;$mayDisable=$false
+        $gpo=$null;$operationError=$null;$mayDisable=$false;$criticalFailure=$false
         try{
             if((Get-StagingTreeHash $e.BackupFolder) -ne $e.BackupHash){throw 'Source backup changed since preflight.'}
             if($MigrationTable -and (Get-FileHash -LiteralPath $MigrationTable -Algorithm SHA256).Hash -ne $migrationHash){throw 'Migration table changed since preflight.'}
@@ -275,7 +286,7 @@ function Invoke-GpoStaging {
         catch{$operationError=$_.Exception.Message}
         finally{
             # Always re-disable after an import, even if the import failed.
-            if($gpo -and $mayDisable){try{$gpo=Set-StagingDisabled $gpo $TargetDomain $TargetServer}catch{$operationError=([string]$operationError+' | CRITICAL DISABLE FAILURE: '+$_.Exception.Message)}}
+            if($gpo -and $mayDisable){try{$gpo=Set-StagingDisabled $gpo $TargetDomain $TargetServer}catch{$criticalFailure=$true;$operationError=([string]$operationError+' | CRITICAL DISABLE FAILURE: '+$_.Exception.Message)}}
         }
         if(!$operationError){
             try{
@@ -288,16 +299,25 @@ function Invoke-GpoStaging {
                 $equal=($e.SourceShape.ComputerValues -ceq $shape.ComputerValues -and $e.SourceShape.UserValues -ceq $shape.UserValues)
                 $e.ValueComparison=if($equal){'ReportedElementTextEqual'}else{'DifferentReviewRequired'}
                 $final=Get-GPO -Guid $e.TargetGpoId -Domain $TargetDomain -Server $TargetServer -ErrorAction Stop
-                if([string]$final.GpoStatus -ne 'AllSettingsDisabled'){throw 'CRITICAL: GPO is not disabled at final check.'}
+                if([string]$final.GpoStatus -ne 'AllSettingsDisabled'){$criticalFailure=$true;throw 'CRITICAL: GPO is not disabled at final check.'}
                 $e.Status=if($equal){'ImportedVerifiedStructure'}else{'ImportedReviewRequired'}
                 $e.Stage='Complete';$e.Detail='Unlinked; disabled; XML structure checked. Review values, references, scripts, ACLs and WMI before deployment.'
             }
             catch{$operationError=$_.Exception.Message}
         }
-        if($operationError){$e.Status='Error';$e.Detail=$operationError;& $writeReport;throw "GPO processing stopped at $($e.Name). See $fullReport"}
+        if($operationError){
+            $e.Status='Error';$e.Detail=$operationError;$e.ErrorTimeUtc=(Get-Date).ToUniversalTime().ToString('o')
+            & $writeReport
+            if($ContinueOnError -and !$criticalFailure){
+                Write-Warning "GPO error recorded: $($e.Name) | $operationError | Continuing. Errors: $errorReport" -WarningAction Continue
+                continue
+            }
+            throw "GPO processing stopped at $($e.Name). See $fullReport"
+        }
         & $writeReport
     }
     & $writeReport
+    Write-Host "Main report: $fullReport | Error report: $errorReport"
     $pre | Select-Object Name,TargetGpoId,Status,Detail
 }
 Export-ModuleMember -Function Invoke-GpoStaging

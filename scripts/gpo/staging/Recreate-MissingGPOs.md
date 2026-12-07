@@ -129,3 +129,8 @@ $AImporter | Select-Object -First 10
 La liste doit provenir exclusivement des lignes Excel Final Action=To keep, hors exceptions et hors GPO existantes. Pour le contrôle final de présence, conserver l'inventaire des deux DC décrit plus haut. Aucune exécution ImportNew réussie n'est attestée à ce stade. Ne pas interpréter la préparation des paramètres ou de la liste comme un import réalisé.
 
 Après examen de la liste : lancer le précontrôle sans Apply, examiner son rapport, puis seulement effectuer l'application prévue dans ce guide.
+
+
+## Poursuite automatique après une erreur individuelle
+
+Le moteur accepte désormais `-ContinueOnError` pour continuer les imports séquentiels après une erreur individuelle tout en écrivant le rapport principal et un rapport `.errors.csv`. Les erreurs restent à examiner. Voir la section **Version 2.1.0** du [README](README.md) pour reprendre exclusivement les lignes Ready du dernier rapport. Les précontrôles globaux, les échecs critiques de désactivation et les erreurs d'écriture du journal restent bloquants.

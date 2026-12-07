@@ -20,7 +20,7 @@ $historyPath=Join-Path $dir 'previous.csv'
 @([pscustomobject]@{SourceGpoId=$sourceId;Name='Test policy';TargetGpoId=$targetId;Status='Error';Detail="The term 'Set-GPO' is not recognized | VERIFIER IMMEDIATEMENT GPO cible $targetId"}) | Export-Csv $historyPath -NoTypeInformation
 & $module {
     param($sourceId,$backupId,$targetId)
-    $script:Fake=@{SourceId=$sourceId;BackupId=$backupId;TargetId=$targetId;Gpo=[pscustomobject]@{Id=$targetId;DisplayName='Test policy';GpoStatus='AllSettingsEnabled'};Settings=$false;Linked=$false;SiteLinked=$false;Payload=$false;FailImport=$false;FailBackup=$false;EmptyAfterImport=$false;WrongName=$false;BackupCalls=0;ImportCalls=0;NewCalls=0;SnapshotCalls=0;ConcurrentSettings=$false;Rows=@([pscustomobject]@{'GPO ID'=$sourceId;'GPO Name'='Test policy';'Final Action'='To keep'})}
+    $script:Fake=@{SourceId=$sourceId;BackupId=$backupId;TargetId=$targetId;Gpo=[pscustomobject]@{Id=$targetId;DisplayName='Test policy';GpoStatus='AllSettingsEnabled'};Settings=$false;Linked=$false;SiteLinked=$false;Payload=$false;FailImport=$false;FailName='';MismatchName='';FailDisableName='';FailBackup=$false;EmptyAfterImport=$false;WrongName=$false;BackupCalls=0;ImportCalls=0;NewCalls=0;SnapshotCalls=0;ConcurrentSettings=$false;Rows=@([pscustomobject]@{'GPO ID'=$sourceId;'GPO Name'='Test policy';'Final Action'='To keep'})}
     function script:Import-Module {[CmdletBinding()]param($Name)}
     function script:Import-Excel {[CmdletBinding()]param($Path,$StartRow,$WorksheetName) $script:Fake.LastSheet=$WorksheetName;$script:Fake.LastHeader=$StartRow;$script:Fake.Rows}
     function script:Get-ADDomain {[CmdletBinding()]param($Identity,$Server) [pscustomobject]@{DNSRoot='target.example';DistinguishedName='DC=target,DC=example'}}
@@ -31,6 +31,7 @@ $historyPath=Join-Path $dir 'previous.csv'
         [CmdletBinding()]param($Guid,$Domain,$Server,[switch]$All)
         if($All){return $script:Fake.Gpo}
         if([string]$Guid -ne [string]$script:Fake.Gpo.Id){throw 'Mock target GUID absent'}
+        if($script:Fake.Gpo.DisplayName -eq $script:Fake.FailDisableName){$script:Fake.Gpo.GpoStatus='AllSettingsEnabled'}
         return $script:Fake.Gpo
     }
     function script:Get-GPOReport {
@@ -41,6 +42,7 @@ $historyPath=Join-Path $dir 'previous.csv'
         if($script:Fake.Settings){$extension='<ExtensionData><Extension xmlns:q="urn:test" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="q:RegistrySettings"><q:Policy><q:Name>Test</q:Name><q:State>Enabled</q:State></q:Policy></Extension></ExtensionData>';$v=1}
         if($script:Fake.Linked){$links='<LinksTo><SOMPath>target.example/OU</SOMPath></LinksTo>'}
         $xml="<GPO xmlns='http://www.microsoft.com/GroupPolicy/Settings'><Identifier><Identifier>{$Guid}</Identifier></Identifier>$links<Computer><VersionDirectory>$v</VersionDirectory><VersionSysvol>$v</VersionSysvol>$extension</Computer><User><VersionDirectory>0</VersionDirectory><VersionSysvol>0</VersionSysvol></User></GPO>"
+        if($script:Fake.Settings -and $script:Fake.Gpo.DisplayName -eq $script:Fake.MismatchName){$xml=$xml.Replace('<q:State>Enabled</q:State>','')}
         if($Path){[IO.File]::WriteAllText($Path,$xml)}else{return $xml}
     }
     function script:Backup-GPO {
@@ -57,9 +59,9 @@ $historyPath=Join-Path $dir 'previous.csv'
         [CmdletBinding(SupportsShouldProcess=$true)]param($BackupId,$Path,$TargetGuid,$Domain,$Server,$MigrationTable)
         $script:Fake.ImportCalls++
         if($script:Fake.Gpo.GpoStatus -ne 'AllSettingsDisabled'){throw 'GPO was not disabled before import'}
-        if($BackupId -ne $script:Fake.BackupId){throw 'Source GPO ID confused with Backup ID'}
+        if($BackupId -ne $script:Fake.BackupId -and (!$script:Fake.ContainsKey('OtherBackup') -or $BackupId -ne $script:Fake.OtherBackup)){throw 'Source GPO ID confused with Backup ID'}
         if($TargetGuid -ne $script:Fake.Gpo.Id){throw 'Wrong target GUID'}
-        if($script:Fake.FailImport){throw 'Mock import failure'}
+        if($script:Fake.FailImport -or $script:Fake.Gpo.DisplayName -eq $script:Fake.FailName){throw 'Mock import failure'}
         $script:Fake.Settings=(!$script:Fake.EmptyAfterImport)
         # Simulate the importer changing status: finally must disable it again.
         $script:Fake.Gpo.GpoStatus='AllSettingsEnabled'
@@ -153,6 +155,46 @@ try{
     Assert ($r[0].Status -eq 'ImportedVerifiedStructure' -and (& $module {$script:Fake.NewCalls}) -eq 1) 'Fresh import creates, disables, imports and verifies without Set-GPO or Get-GPOBackup'
     $ok=Fails {Invoke-GpoStaging @p} '*NEW ReportPath*'
     Assert $ok 'Existing report is never overwritten'
+    # Distinct source GUIDs/backups allow a real two-row batch to exercise continuation.
+    $secondSource=[guid]::NewGuid().ToString();$secondBackup=[guid]::NewGuid().ToString()
+    $secondFolder=Join-Path $backupRoot ('{'+$secondBackup+'}')
+    [void][IO.Directory]::CreateDirectory((Join-Path $secondFolder 'DomainSysvol/GPO'))
+    $info.Replace($sourceId,$secondSource).Replace($backupId,$secondBackup) | Set-Content (Join-Path $secondFolder 'bkupInfo.xml')
+    ReportXml $secondSource $true | Set-Content (Join-Path $secondFolder 'gpreport.xml')
+    # The mock importer accepts either valid backup ID.
+    & $module {param($other)$script:Fake.OtherBackup=$other} $secondBackup
+    & $module {param($second)
+        $script:Fake.FailName='Batch bad'
+        $script:Fake.Rows=@(
+            [pscustomobject]@{'GPO ID'=$script:Fake.SourceId;'GPO Name'='Batch bad';'Final Action'='To keep'},
+            [pscustomobject]@{'GPO ID'=$second;'GPO Name'='Batch good';'Final Action'='To keep'}
+        )
+    } $secondSource
+    $p=Params;$p.Mode='ImportNew';$r=@(Invoke-GpoStaging @p -Apply -ContinueOnError -Confirm:$false)
+    Assert ($r.Count -eq 2 -and $r[0].Status -eq 'Error' -and $r[1].Status -eq 'ImportedVerifiedStructure') 'ContinueOnError imports next GPO after actual import error'
+    $errors=Import-Csv ([IO.Path]::ChangeExtension($p.ReportPath,'errors.csv'))
+    Assert ($errors.Name -eq 'Batch bad' -and $errors.TargetGpoId -and $errors.ErrorTimeUtc) 'Companion error CSV records GPO identity, detail and UTC timestamp'
+    & $module {param($second)
+        $script:Fake.FailName='';$script:Fake.MismatchName='Mismatch bad'
+        $script:Fake.Rows=@(
+            [pscustomobject]@{'GPO ID'=$script:Fake.SourceId;'GPO Name'='Mismatch bad';'Final Action'='To keep'},
+            [pscustomobject]@{'GPO ID'=$second;'GPO Name'='Mismatch good';'Final Action'='To keep'}
+        )
+    } $secondSource
+    $p=Params;$p.Mode='ImportNew';$r=@(Invoke-GpoStaging @p -Apply -ContinueOnError -Confirm:$false)
+    Assert ($r[0].Status -eq 'Error' -and $r[1].Status -eq 'ImportedVerifiedStructure') 'XML structural mismatch remains Error while next GPO continues'
+    Assert ((Import-Csv ([IO.Path]::ChangeExtension($p.ReportPath,'errors.csv'))).Detail -like '*structure differs*') 'Structural validation is logged rather than silently bypassed'
+    & $module {param($second)
+        $script:Fake.MismatchName='';$script:Fake.FailDisableName='Disable bad'
+        $script:Fake.Rows=@(
+            [pscustomobject]@{'GPO ID'=$script:Fake.SourceId;'GPO Name'='Disable bad';'Final Action'='To keep'},
+            [pscustomobject]@{'GPO ID'=$second;'GPO Name'='Disable later';'Final Action'='To keep'}
+        )
+    } $secondSource
+    $p=Params;$p.Mode='ImportNew';$ok=Fails {Invoke-GpoStaging @p -Apply -ContinueOnError -Confirm:$false} '*processing stopped*'
+    $r=Import-Csv $p.ReportPath
+    Assert ($ok -and $r[0].Status -eq 'Error' -and $r[1].Status -eq 'Ready') 'Failure to maintain disabled state still halts batch with ContinueOnError'
+    Assert ((Import-Csv ([IO.Path]::ChangeExtension($p.ReportPath,'errors.csv'))).Detail -like '*CRITICAL DISABLE FAILURE*') 'Critical disable failure persists in companion error CSV'
     Write-Host "PASSED $script:passed synthetic assertions"
 }
 catch{Get-ChildItem -LiteralPath $dir -Filter *.csv | ForEach-Object {Get-Content $_.FullName};throw}

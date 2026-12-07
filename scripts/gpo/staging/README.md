@@ -1,6 +1,6 @@
 # Import-GpoStaging — correctif et reprise des GPO vides
 
-Version 2.0.1, 7 décembre 2026. **Windows PowerShell 5.1**, GPMC/RSAT GroupPolicy et ActiveDirectory, module ImportExcel déjà installé. Deux fichiers doivent rester ensemble : `Import-GpoStaging.ps1` et `GpoStaging.psm1`.
+Version 2.1.0, 7 décembre 2026. **Windows PowerShell 5.1**, GPMC/RSAT GroupPolicy et ActiveDirectory, module ImportExcel déjà installé. Deux fichiers doivent rester ensemble : `Import-GpoStaging.ps1` et `GpoStaging.psm1`.
 
 ## Incident traité
 
@@ -256,3 +256,55 @@ Pour les deux exceptions déjà identifiées : Default Domain Policy ne correspo
 ## Recréation après confirmation d'absence
 
 Si les anciens GUID et les noms sont absents des deux DC, consulter [Recreate-MissingGPOs.md](Recreate-MissingGPOs.md). Ce parcours ImportNew conserve la sélection Excel To keep, exclut les GPO présentes sur l'un des DC et les exceptions, puis exige un précontrôle réussi avant application. Aucun changement de GPO n'est exécuté par la publication de cette procédure.
+
+## Version 2.1.0 — continuer après une erreur de GPO
+
+Ajouter `-ContinueOnError` à la commande d'application pour enregistrer l'échec d'une GPO puis passer à la suivante. Sans ce paramètre, le comportement initial d'arrêt à la première erreur reste inchangé.
+
+- Les erreurs d'import et de contrôle XML restent au statut **Error** ; elles ne sont pas transformées en réussite.
+- Le rapport principal est mis à jour au fil du traitement.
+- Un second fichier, obtenu en remplaçant `.csv` par `.errors.csv`, contient les GPO en erreur/bloquées : noms, GUID source/cible, BackupId, étape, détail, heure UTC de l'erreur d'exécution et dossier des preuves.
+- La désactivation de la GPO est toujours tentée après l'import. Un échec critique de maintien de la désactivation arrête encore le lot, même avec ContinueOnError.
+- Une impossibilité d'écrire les rapports arrête le traitement. Les précontrôles globaux du lot restent bloquants.
+- La journalisation accompagne l'import **séquentiel**. Cette option ne lance pas des imports AD concurrents.
+- Les objets déjà en Error ne sont pas automatiquement réimportés ou recréés. Préparer la suite à partir des seules lignes Ready du dernier rapport d'application.
+
+### Reprendre les GPO non traitées du dernier lot
+
+Windows PowerShell 5.1, mêmes variables Nouveau et MigrationRoot que précédemment. Retélécharger les DEUX fichiers Import-GpoStaging.ps1 et GpoStaging.psm1 avant d'utiliser le nouveau paramètre.
+
+```powershell
+# Trouver le dernier rapport d'application principal, sans prendre son errors.csv.
+$DernierRapport = Get-ChildItem -LiteralPath $MigrationRoot -Filter 'ImportNew*-apply*.csv' |
+    Where-Object Name -NotLike '*.errors.csv' |
+    Sort-Object LastWriteTime -Descending |
+    Select-Object -First 1
+
+if (!$DernierRapport) { throw 'Aucun rapport d application trouve.' }
+
+$Suite = @(
+    Import-Csv -LiteralPath $DernierRapport.FullName |
+    Where-Object Status -eq 'Ready' |
+    Select-Object -ExpandProperty Name
+)
+
+if (!$Suite.Count) { throw 'Aucune ligne Ready restante dans ce rapport.' }
+
+"Rapport utilise : $($DernierRapport.FullName)"
+"GPO restantes : $($Suite.Count)"
+$RapportSuite = Join-Path $MigrationRoot ("ImportNew-suite-apply-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.csv')
+
+.\Import-GpoStaging.ps1 @Nouveau -OnlyName $Suite `
+    -ReportPath $RapportSuite -Apply -Confirm:$false -ContinueOnError
+
+Import-Csv -LiteralPath $RapportSuite |
+    Group-Object Status | Select-Object Count, Name
+
+$RapportErreurs = [IO.Path]::ChangeExtension($RapportSuite, 'errors.csv')
+Import-Csv -LiteralPath $RapportErreurs |
+    Format-Table Name, Stage, Detail -Wrap
+```
+
+Vérifier que le rapport utilisé est bien celui du dernier lot. En cas de doute, affecter explicitement DernierRapport avec Get-Item du chemin voulu. Le moteur refait les précontrôles avant toute écriture ; cette reprise est destinée aux lignes Ready de lots précédemment précontrôlés.
+
+Validation 2.1.0 : **30 assertions simulées passent** (24 précédentes + continuation après erreur d'import, journal d'erreurs, continuation après différence XML, maintien du statut Error, arrêt critique sur désactivation impossible et journal de cette erreur). Syntaxe contrôlée. Pas de nouvelle validation AD réelle.
