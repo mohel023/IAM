@@ -1,0 +1,7 @@
+# Keep real migration inputs and outputs out of the public repository.
+*.csv
+*.xlsx
+*.xml
+*.html
+GpoStaging-*/
+Backups/
