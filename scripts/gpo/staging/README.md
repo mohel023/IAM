@@ -1,3 +1,20 @@
+## Démarrage rapide — une seule commande (2.1.1)
+
+Télécharger **GpoStaging-v2.1.1.zip**, extraire tous les fichiers ensemble dans le dossier du script, puis exécuter dans la session où `$Nouveau` existe :
+
+```powershell
+.\Continue-GpoImport.ps1 -Settings $Nouveau -Apply
+```
+
+Une confirmation pour le lot est demandée ; aucune commande par GPO n'est à saisir. Sans `-Apply`, le lanceur ne fait que la prévisualisation. Il retrouve le dernier rapport d'application principal dans le dossier de l'Excel, sélectionne uniquement ses lignes Ready, active ContinueOnError et crée automatiquement les noms des rapports et le bilan. Les GPO déjà traitées ou en erreur ne sont pas reprises.
+
+Pour choisir un rapport précis, ajouter `-PreviousReportPath 'D:\Project\MigrationData\ImportNew-rest203-apply01.csv'` (adapter au dernier lot réel). Le rapport retenu et le DC cible sont affichés avant confirmation. Les précontrôles restent actifs et l'échec critique de maintien de la désactivation reste bloquant.
+
+Le lanceur ne modifie pas `$Nouveau`. Pour une autre racine de rapports, utiliser `-Root`. Garder le lanceur, Import-GpoStaging.ps1 et GpoStaging.psm1 dans le même dossier.
+
+Validation du lanceur : 4 scénarios hors ligne passent avec un faux moteur (Ready uniquement, transmission Apply/ContinueOnError, WhatIf, paramètres d'origine conservés). Pas d'exécution sur un AD réel dans cet environnement.
+
+---
 # Import-GpoStaging — correctif et reprise des GPO vides
 
 Version 2.1.0, 7 décembre 2026. **Windows PowerShell 5.1**, GPMC/RSAT GroupPolicy et ActiveDirectory, module ImportExcel déjà installé. Deux fichiers doivent rester ensemble : `Import-GpoStaging.ps1` et `GpoStaging.psm1`.
