@@ -105,3 +105,27 @@ Le lot n'est pas transactionnel : après une erreur d'exécution, des GPO préc�
 - L'absence sur deux DC n'établit pas à elle seule une réplication saine : contrôler la réplication et le contexte domaine/DC avant ce changement.
 - La procédure réutilise le moteur testé par 24 assertions simulées. Ce runbook et le moteur ne constituent pas une validation d'exécution sur un AD réel.
 - Conserver Excel, sauvegardes et rapports réels localement ; ne pas les publier dans le dépôt.
+
+
+## Accompagnement pas à pas — état de progression
+
+Étapes de préparation validées : paramètres source/backup/cible renseignés ; colonnes Excel réelles Name, ID et Final Action ; copie des paramètres vers une table Nouveau avec Mode=ImportNew et suppression de PreviousReportPath.
+
+Pour afficher les valeurs d'une table de hachage PowerShell, utiliser GetEnumerator (un Select-Object sur la table elle-même n'affiche pas ses clés comme propriétés) :
+
+```powershell
+$Nouveau.GetEnumerator() |
+    Sort-Object Key |
+    Format-Table Key, Value -AutoSize -Wrap
+```
+
+**Point d'arrêt actuel : construire puis examiner la liste AImporter**, selon les commandes du présent guide. Contrôler le nombre et les premiers noms :
+
+```powershell
+"Nombre de GPO à importer : $($AImporter.Count)"
+$AImporter | Select-Object -First 10
+```
+
+La liste doit provenir exclusivement des lignes Excel Final Action=To keep, hors exceptions et hors GPO existantes. Pour le contrôle final de présence, conserver l'inventaire des deux DC décrit plus haut. Aucune exécution ImportNew réussie n'est attestée à ce stade. Ne pas interpréter la préparation des paramètres ou de la liste comme un import réalisé.
+
+Après examen de la liste : lancer le précontrôle sans Apply, examiner son rapport, puis seulement effectuer l'application prévue dans ce guide.
