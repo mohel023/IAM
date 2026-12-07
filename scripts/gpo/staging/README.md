@@ -251,3 +251,8 @@ Par défaut : colonnes Excel `Name`, `ID`, `Final Action`. Paramètres optionnel
 Aucune création, importation, suppression, désactivation ou modification du fichier de correspondance. Analyse syntaxique réussie ; exécution sur un AD réel non effectuée dans l'environnement de développement. Ne pas basculer automatiquement en ImportNew pour contourner ces anomalies.
 
 Pour les deux exceptions déjà identifiées : Default Domain Policy ne correspondait pas à une erreur Set-GPO éligible ; une autre GPO n'avait pas de sauvegarde source pour son GUID. Les traiter séparément sans écraser la stratégie de domaine par défaut.
+
+
+## Recréation après confirmation d'absence
+
+Si les anciens GUID et les noms sont absents des deux DC, consulter [Recreate-MissingGPOs.md](Recreate-MissingGPOs.md). Ce parcours ImportNew conserve la sélection Excel To keep, exclut les GPO présentes sur l'un des DC et les exceptions, puis exige un précontrôle réussi avant application. Aucun changement de GPO n'est exécuté par la publication de cette procédure.
