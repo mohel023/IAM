@@ -1,6 +1,6 @@
 # Import-GpoStaging — correctif et reprise des GPO vides
 
-Version 2.0.0, 7 décembre 2026. **Windows PowerShell 5.1**, GPMC/RSAT GroupPolicy et ActiveDirectory, module ImportExcel déjà installé. Deux fichiers doivent rester ensemble : `Import-GpoStaging.ps1` et `GpoStaging.psm1`.
+Version 2.0.1, 7 décembre 2026. **Windows PowerShell 5.1**, GPMC/RSAT GroupPolicy et ActiveDirectory, module ImportExcel déjà installé. Deux fichiers doivent rester ensemble : `Import-GpoStaging.ps1` et `GpoStaging.psm1`.
 
 ## Incident traité
 
@@ -189,7 +189,7 @@ Ce retour arrière est manuel, par GPO et après contrôle de l'absence de liens
 
 ## Validation
 
-18 assertions sur données simulées ont passé sous PowerShell 7.4.19/Linux : prévisualisation, WhatIf, GPO liée/site, fichiers SYSVOL cachés, échec de sauvegarde sans modification, échec d'import avec maintien de la désactivation, import retournant vide, reprise par GUID, vérification de contenu, refus d'écraser une GPO remplie, changement concurrent et nouvelle création. Syntaxe PowerShell contrôlée. Les fonctions GroupPolicy/AD/ImportExcel sont simulées dans les tests.
+24 assertions sur données simulées ont passé sous PowerShell 7.4.19/Linux : prévisualisation, WhatIf, GPO liée/site, fichiers SYSVOL cachés, échec de sauvegarde sans modification, échec d'import avec maintien de la désactivation, import retournant vide, reprise par GUID, vérification de contenu, refus d'écraser une GPO remplie, changement concurrent et nouvelle création. Syntaxe PowerShell contrôlée. Les fonctions GroupPolicy/AD/ImportExcel sont simulées dans les tests.
 
 **Aucune exécution sur un AD réel, GPMC ou Windows PowerShell 5.1 n'a été effectuée dans cet environnement.** Valider le pilote avant le lot complet.
 
@@ -198,3 +198,29 @@ Ce retour arrière est manuel, par GPO et après contrôle de l'absence de liens
 ```
 
 Références Microsoft : [Import-GPO](https://learn.microsoft.com/en-us/powershell/module/grouppolicy/import-gpo), [Backup-GPO](https://learn.microsoft.com/en-us/powershell/module/grouppolicy/backup-gpo), [GpoStatus](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/wmi_v2/class-library/gpo-gpostatus-property-microsoft-grouppolicy), [opérations GPMC](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/gpmc/gpo-operations-supported-by-the-gpmc).
+
+## Correctif 2.0.1 — en-têtes Excel
+
+Les colonnes sont contrôlées AVANT le filtrage `OnlyName` et avant les opérations GPO. Le script accepte les variantes d'espacement (y compris espaces insécables), casse, tirets et underscores : `GPO Name`, `GPO_Name`, `GPOName`. Alias explicites supplémentaires : `DisplayName`, `GPODisplayName`, `Nom GPO` ; `SourceGpoId`, `GPO GUID` ; `Action finale`. Plusieurs colonnes candidates bloquent le traitement au lieu de choisir arbitrairement.
+
+Pour un autre format, préciser les colonnes exactes et l'onglet :
+
+```powershell
+$Recovery.NameColumn = 'Nom exact de la colonne des noms'
+$Recovery.IdColumn = 'Nom exact de la colonne des GUID source'
+$Recovery.ActionColumn = 'Nom exact de la colonne des decisions'
+$Recovery.WorksheetName = 'Nom exact de l onglet'
+$Recovery.HeaderRow = 1 # Numero de la ligne des en-tetes dans Excel
+```
+
+La valeur de sélection reste `To keep`. `HeaderRow` est passé au paramètre `StartRow` d'Import-Excel. En cas d'erreur, les noms réellement importés sont affichés. Ne pas mettre automatiquement la première colonne comme nom ou GUID : contrôler son contenu.
+
+Diagnostic local :
+
+```powershell
+$Rows = @(Import-Excel -Path $Recovery.ExcelPath)
+$Rows[0].PSObject.Properties.Name
+# Si besoin, ajouter -WorksheetName 'Onglet' -StartRow 3 à Import-Excel.
+```
+
+Retélécharger **les deux fichiers**, script et module, pour utiliser les nouveaux paramètres. Six assertions de compatibilité des en-têtes complètent les 18 tests de reprise.

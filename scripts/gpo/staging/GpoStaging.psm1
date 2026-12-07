@@ -112,6 +112,32 @@ function Assert-StagingImported($SourceShape,$TargetShape) {
         if($TargetShape.($section+'VersionDirectory') -ne $TargetShape.($section+'VersionSysvol')){throw "$section AD/SYSVOL version mismatch on selected DC."}
     }
 }
+function Normalize-StagingHeader([string]$Name) {
+    return ([regex]::Replace($Name.Normalize([Text.NormalizationForm]::FormKC),'[^\p{L}\p{Nd}]','')).ToLowerInvariant()
+}
+function Resolve-StagingColumn($Row,[string]$Requested,[string]$Default,[string[]]$Aliases) {
+    $properties=@($Row.PSObject.Properties)
+    $names=@($properties | ForEach-Object {$_.Name})
+    $wanted=@(Normalize-StagingHeader $Requested)
+    if($Requested -eq $Default){$wanted+=@($Aliases | ForEach-Object {Normalize-StagingHeader $_})}
+    $found=@($names | Where-Object {(Normalize-StagingHeader $_) -in $wanted})
+    if($found.Count -ne 1){throw "Missing or ambiguous Excel column '$Requested'. Columns found: $($names -join ' | '). Specify -NameColumn, -IdColumn, -ActionColumn, -WorksheetName and/or -HeaderRow to match the workbook."}
+    return $found[0]
+}
+function Convert-StagingExcelRows($Rows,[string]$NameColumn,[string]$IdColumn,[string]$ActionColumn) {
+    if(!$Rows.Count){throw 'Excel import returned no rows. Check WorksheetName and HeaderRow.'}
+    $name=Resolve-StagingColumn $Rows[0] $NameColumn 'GPO Name' @('GPOName','GPODisplayName','DisplayName','Nom GPO')
+    $id=Resolve-StagingColumn $Rows[0] $IdColumn 'GPO ID' @('GpoId','SourceGpoId','GPO GUID')
+    $action=Resolve-StagingColumn $Rows[0] $ActionColumn 'Final Action' @('FinalAction','Action finale')
+    Write-Verbose "Excel columns: Name='$name', ID='$id', Action='$action'"
+    foreach($row in $Rows){
+        foreach($column in @($name,$id,$action)){
+            if($row.PSObject.Properties.Name -notcontains $column){throw "Inconsistent Excel row: missing '$column'. No GPO writes performed."}
+        }
+        [pscustomobject]@{Name=([string]$row.PSObject.Properties[$name].Value).Trim();SourceGpoId=([string]$row.PSObject.Properties[$id].Value).Trim();Action=([string]$row.PSObject.Properties[$action].Value).Trim()}
+    }
+}
+
 function Invoke-GpoStaging {
     [CmdletBinding(SupportsShouldProcess=$true,ConfirmImpact='High')]
     param(
@@ -122,6 +148,11 @@ function Invoke-GpoStaging {
         [ValidateSet('ImportNew','Resume')][string]$Mode='ImportNew',
         [string]$PreviousReportPath,
         [string]$MigrationTable,
+        [string]$WorksheetName,
+        [ValidateRange(1,1048576)][int]$HeaderRow=1,
+        [string]$NameColumn='GPO Name',
+        [string]$IdColumn='GPO ID',
+        [string]$ActionColumn='Final Action',
         [string[]]$OnlyName,
         [string[]]$ExcludeName,
         [string]$ReportPath='.\GpoImportReport-v2.csv',
@@ -142,9 +173,13 @@ function Invoke-GpoStaging {
     if([string]$dc.Domain -ine $TargetDomain -or [string]$rootDse.defaultNamingContext -ine [string]$domain.DistinguishedName){throw 'Selected DC does not host the target domain.'}
     $catalog=@(Get-StagingBackupCatalog $BackupPath)
     if(!$catalog.Count){throw 'No native GPMC backups found at the backup root.'}
-    $selected=@(Import-Excel -Path $ExcelPath | Where-Object {([string]$_.'Final Action').Trim() -ieq 'To keep'})
-    if($OnlyName){$selected=@($selected | Where-Object {([string]$_.'GPO Name').Trim() -in $OnlyName})}
-    if($ExcludeName){$selected=@($selected | Where-Object {([string]$_.'GPO Name').Trim() -notin $ExcludeName})}
+    $excelArgs=@{Path=$ExcelPath;StartRow=$HeaderRow;ErrorAction='Stop'}
+    if($WorksheetName){$excelArgs.WorksheetName=$WorksheetName}
+    $rawRows=@(Import-Excel @excelArgs)
+    $normalized=@(Convert-StagingExcelRows $rawRows $NameColumn $IdColumn $ActionColumn)
+    $selected=@($normalized | Where-Object Action -ieq 'To keep')
+    if($OnlyName){$selected=@($selected | Where-Object Name -in $OnlyName)}
+    if($ExcludeName){$selected=@($selected | Where-Object Name -notin $ExcludeName)}
     if(!$selected.Count){throw 'No selected GPO rows.'}
     $history=@();if($Mode -eq 'Resume'){$history=@(Import-Csv -LiteralPath $PreviousReportPath)}
     $runId=[guid]::NewGuid().ToString()
@@ -157,7 +192,7 @@ function Invoke-GpoStaging {
     $existing=@(Get-GPO -All -Domain $TargetDomain -Server $TargetServer -ErrorAction Stop)
     $migrationHash='';if($MigrationTable){$migrationHash=(Get-FileHash -LiteralPath $MigrationTable -Algorithm SHA256).Hash}
     foreach($row in $selected){
-        $name=([string]$row.'GPO Name').Trim();$sourceId=([string]$row.'GPO ID').Trim();$entry=$null
+        $name=$row.Name;$sourceId=$row.SourceGpoId;$entry=$null
         try{
             $sourceId=([guid]$sourceId).ToString()
             if(!$name){throw 'Empty GPO Name.'}

@@ -22,7 +22,7 @@ $historyPath=Join-Path $dir 'previous.csv'
     param($sourceId,$backupId,$targetId)
     $script:Fake=@{SourceId=$sourceId;BackupId=$backupId;TargetId=$targetId;Gpo=[pscustomobject]@{Id=$targetId;DisplayName='Test policy';GpoStatus='AllSettingsEnabled'};Settings=$false;Linked=$false;SiteLinked=$false;Payload=$false;FailImport=$false;FailBackup=$false;EmptyAfterImport=$false;WrongName=$false;BackupCalls=0;ImportCalls=0;NewCalls=0;SnapshotCalls=0;ConcurrentSettings=$false;Rows=@([pscustomobject]@{'GPO ID'=$sourceId;'GPO Name'='Test policy';'Final Action'='To keep'})}
     function script:Import-Module {[CmdletBinding()]param($Name)}
-    function script:Import-Excel {[CmdletBinding()]param($Path) $script:Fake.Rows}
+    function script:Import-Excel {[CmdletBinding()]param($Path,$StartRow,$WorksheetName) $script:Fake.LastSheet=$WorksheetName;$script:Fake.LastHeader=$StartRow;$script:Fake.Rows}
     function script:Get-ADDomain {[CmdletBinding()]param($Identity,$Server) [pscustomobject]@{DNSRoot='target.example';DistinguishedName='DC=target,DC=example'}}
     function script:Get-ADDomainController {[CmdletBinding()]param($Identity,$Server) [pscustomobject]@{IsReadOnly=$false;Domain='target.example'}}
     function script:Get-ADRootDSE {[CmdletBinding()]param($Server) [pscustomobject]@{defaultNamingContext='DC=target,DC=example';configurationNamingContext='CN=Configuration,DC=target,DC=example'}}
@@ -85,6 +85,25 @@ function Params {
     @{ExcelPath=$excel;BackupPath=$backupRoot;TargetDomain='target.example';TargetServer='dc.target.example';Mode='Resume';PreviousReportPath=$historyPath;ReportPath=(Join-Path $dir ([guid]::NewGuid().ToString()+'.csv'))}
 }
 try{
+    # Header compatibility tests exercise the incident before any directory writes.
+    & $module {$script:Fake.Rows=@([pscustomobject]@{'GPO_Name'='Test policy';'GPO_ID'=$script:Fake.SourceId;'Final_Action'='To keep'})}
+    $p=Params;$r=@(Invoke-GpoStaging @p)
+    Assert ($r[0].Status -eq 'Preview') 'Underscore headers normalize to expected Excel columns'
+    & $module {$script:Fake.Rows=@([pscustomobject]@{(" GPO"+[char]0xA0+"Name ")='Test policy';'GPO ID'=$script:Fake.SourceId;'Final Action'='To keep'})}
+    $p=Params;$r=@(Invoke-GpoStaging @p)
+    Assert ($r[0].Status -eq 'Preview') 'Nonbreaking and surrounding header spaces accepted'
+    & $module {$script:Fake.Rows=@([pscustomobject]@{DisplayName='Test policy';SourceGpoId=$script:Fake.SourceId;FinalAction='To keep'})}
+    $p=Params;$r=@(Invoke-GpoStaging @p)
+    Assert ($r[0].Status -eq 'Preview') 'Explicit known DisplayName and SourceGpoId aliases accepted'
+    & $module {$script:Fake.Rows=@([pscustomobject]@{'Wrong column'='Test policy';'GPO ID'=$script:Fake.SourceId;'Final Action'='To keep'})}
+    $p=Params;$ok=Fails {Invoke-GpoStaging @p} '*Columns found:*'
+    Assert ($ok -and (& $module {$script:Fake.ImportCalls}) -eq 0) 'Missing name header explains actual columns without writes'
+    $p=Params;$p.NameColumn='Wrong column';$p.WorksheetName='Migration';$p.HeaderRow=3;$r=@(Invoke-GpoStaging @p)
+    Assert ($r[0].Status -eq 'Preview' -and (& $module {$script:Fake.LastSheet}) -eq 'Migration' -and (& $module {$script:Fake.LastHeader}) -eq 3) 'Custom column, worksheet and header row passed through'
+    & $module {$script:Fake.Rows=@([pscustomobject]@{'GPO Name'='Test policy';'GPO_Name'='Other';'GPO ID'=$script:Fake.SourceId;'Final Action'='To keep'})}
+    $p=Params;$ok=Fails {Invoke-GpoStaging @p} '*ambiguous*'
+    Assert $ok 'Conflicting normalized headers rejected rather than guessed'
+    & $module {$script:Fake.Rows=@([pscustomobject]@{'GPO ID'=$script:Fake.SourceId;'GPO Name'='Test policy';'Final Action'='To keep'})}
     $p=Params;$result=@(Invoke-GpoStaging @p)
     Assert ($result[0].Status -eq 'Preview' -and (& $module {$script:Fake.ImportCalls}) -eq 0 -and (& $module {$script:Fake.Gpo.GpoStatus}) -eq 'AllSettingsEnabled') 'Default preview performs no import or status change'
     $p=Params;Invoke-GpoStaging @p -Apply -WhatIf | Out-Null
