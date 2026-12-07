@@ -224,3 +224,30 @@ $Rows[0].PSObject.Properties.Name
 ```
 
 Retélécharger **les deux fichiers**, script et module, pour utiliser les nouveaux paramètres. Six assertions de compatibilité des en-têtes complètent les 18 tests de reprise.
+
+
+## Diagnostic des GUID cibles introuvables — 7 décembre 2026
+
+Le message « A GPO with ID {...} was not found » pendant Resume signifie que le GUID cible de l'ancien rapport n'a pas été retrouvé sur le DC interrogé. Il ne prouve pas à lui seul une suppression. Le nouveau script `Test-GpoStagingTargets.ps1` compare le périmètre Excel To keep, les GUID enregistrés et les noms actuels, en lecture seule.
+
+```powershell
+.\Test-GpoStagingTargets.ps1 -ExcelPath $Recovery.ExcelPath `
+    -PreviousReportPath $Recovery.PreviousReportPath `
+    -TargetDomain $Recovery.TargetDomain -TargetServer $Recovery.TargetServer `
+    -OutputPath "$MigrationRoot\GpoTargets-diagnostic.csv"
+```
+
+Par défaut : colonnes Excel `Name`, `ID`, `Final Action`. Paramètres optionnels `NameColumn`, `IdColumn`, `ActionColumn`, `WorksheetName` et `HeaderRow` pour un autre fichier. Ce diagnostic utilise les noms exacts fournis.
+
+| Status | Interprétation |
+| --- | --- |
+| RecordedGuidFound | Ancien GUID présent avec le nom attendu ; le précontrôle complet de Resume reste nécessaire |
+| RecordedGuidNameMismatch | GUID présent mais nom différent ; investigation |
+| RecordedGuidMissingNameCandidate | Même nom trouvé sous un autre GUID ; candidat à valider manuellement, sans remapping automatique |
+| RecordedGuidMissingAmbiguousName | Plusieurs objets de même nom ; ne pas choisir arbitrairement |
+| RecordedGuidAndNameMissing | Ni le GUID ni le nom retrouvés ; contrôler domaine/DC, réplication et provenance du rapport |
+| HistoryMissingOrAmbiguous / HistoryGuidMissingOrConflicting | Ancien rapport insuffisant ou incohérent |
+
+Aucune création, importation, suppression, désactivation ou modification du fichier de correspondance. Analyse syntaxique réussie ; exécution sur un AD réel non effectuée dans l'environnement de développement. Ne pas basculer automatiquement en ImportNew pour contourner ces anomalies.
+
+Pour les deux exceptions déjà identifiées : Default Domain Policy ne correspondait pas à une erreur Set-GPO éligible ; une autre GPO n'avait pas de sauvegarde source pour son GUID. Les traiter séparément sans écraser la stratégie de domaine par défaut.
