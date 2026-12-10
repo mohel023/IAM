@@ -41,3 +41,25 @@ Le resume distingue nombres de lignes et cles uniques non vides. L'ecart net n'e
 SamAccountName doit etre stable entre source et cible et unique dans le perimetre choisi. Si plusieurs domaines sources ont des noms identiques, utiliser un mapping d'identites explicite avant comparaison. Ne pas publier les exports ni rapports client dans GitHub.
 
 Validation : script prevu pour PowerShell 5.1/7 ; pas de validation sur AD ou exports client reels.
+
+## Alternative : exporter depuis Entra cible avec Microsoft Graph
+
+Si l'export AD ne peut pas etre transfere, utiliser Export-EntraMigrationUsers.ps1 dans ce meme dossier. Installer Microsoft.Graph.Authentication et Microsoft.Graph.Users sur le poste, puis se connecter au tenant CIBLE avec User.Read.All (consentement selon la politique du tenant).
+
+```powershell
+Connect-MgGraph -TenantId 'GUID-TENANT-CIBLE' -Scopes 'User.Read.All' -UseDeviceAuthentication -ContextScope Process
+.\Export-EntraMigrationUsers.ps1 -TenantId (Get-MgContext).TenantId
+.\Compare-OneDriveADScope.ps1 -AdCsv 'C:\Migration\Entra-Cible-BSS.csv'
+```
+
+Le script exporte seulement les utilisateurs actuellement synchronises (onPremisesSyncEnabled=true) dont onPremisesExtensionAttributes.extensionAttribute12 vaut BSS_migration. -ExpectedValue permet une autre valeur ; -OutputPath permet un autre chemin. Les cles et noms de colonnes restent compatibles avec Compare-OneDriveADScope.ps1 : SamAccountName vient de onPremisesSamAccountName, Name de displayName. Aucun remplacement d'UPN.
+
+Le fichier existant n'est pas ecrase : le renommer ou choisir un nouveau chemin. Zero resultat arrete le script sans produire de CSV. Les cles SAM vides sont conservees et comptees pour apparaitre comme CleVide dans la comparaison.
+
+**Limite importante :** ce perimetre n'est pas identique a une lecture AD directe si certains comptes ou l'attribut ne sont pas synchronises. Un compte AD hors scope Entra, absent du cloud, ou avec un attribut non encore actualise ne sera pas exporte. Le statut OneDriveSansADMarque du comparateur signifie ici absent de l'EXPORT ENTRA MARQUE ; il ne prouve pas une absence dans AD. Actives et desactives inclus. Ne conclut pas au succes Quest.
+
+Lecture seule Graph, aucun acces aux OneDrive eux-memes. Validation : code relu ; pas d'execution sur le tenant client.
+
+References :
+- https://learn.microsoft.com/en-us/graph/api/resources/onpremisesextensionattributes
+- https://learn.microsoft.com/en-us/graph/api/resources/user
