@@ -1,8 +1,8 @@
-# HLD SCEP — Intune et AD CS
+# HLD SCEP — Cloud PKI BYOCA et AD CS privé
 
-Version 1.0 du 11 décembre 2026. Proposition d’architecture à valider dans l’environnement client.
+Version 2.0 du 11 décembre 2026. Remplace la cible NDES de la version 1.0, conservée dans l’historique Git.
 
-- [Document Word modifiable](HLD-SCEP-Intune-ADCS.docx)
-- [Document PDF](HLD-SCEP-Intune-ADCS.pdf)
+- [Word modifiable](HLD-SCEP-Intune-ADCS.docx)
+- [PDF](HLD-SCEP-Intune-ADCS.pdf)
 
-Architecture NDES et Certificate Connector, publication Application Proxy, flux réseau et ports, identités et position sur les gMSA, mapping fort, disponibilité, exploitation, déploiement, recette et retour arrière. Les hypothèses et références Microsoft sont intégrées au document. Aucun inventaire client ni résultat de recette en production n’est publié.
+CA émettrice Cloud PKI rattachée à AD CS par signature interne de CSR. Aucun service AD CS exposé à Internet ; publication séparée des seuls fichiers publics CDP/AIA nécessaires. Matrice réseau, identités, mapping fort, révocation, exploitation et recette. Architecture proposée à valider au pilote, sans données client.
