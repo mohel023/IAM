@@ -1,0 +1,3 @@
+AdministrativeUnitName,SourceGroupId,MemberType
+UA-Example-Users,REPLACE_WITH_SOURCE_GROUP_OBJECT_ID,user
+UA-Example-Devices,REPLACE_WITH_SOURCE_GROUP_OBJECT_ID,device
