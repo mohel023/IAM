@@ -1,0 +1,27 @@
+name: UA script validation
+on:
+  push:
+    paths:
+      - 'UnitADMIN/**'
+      - '.github/workflows/ua-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        shell: [pwsh, powershell]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Graph authentication module
+        shell: ${{ matrix.shell }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          Install-PackageProvider -Name NuGet -Force -Scope CurrentUser | Out-Null
+          Install-Module Microsoft.Graph.Authentication -Scope CurrentUser -Force -AllowClobber
+      - name: Run offline safety and pagination tests
+        shell: ${{ matrix.shell }}
+        run: ./UnitADMIN/Test-GraphDelegated.ps1
