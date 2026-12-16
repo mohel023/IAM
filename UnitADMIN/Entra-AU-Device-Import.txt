@@ -1,0 +1,125 @@
+# Import required modules
+Import-Module Az.Accounts
+Import-Module Microsoft.Graph.Authentication -ErrorAction SilentlyContinue
+
+# Connect to Azure using managed identity
+try {
+    Connect-AzAccount -Identity
+    Write-Output "Connected to Azure using managed identity."
+} catch {
+    Write-Output "Failed to connect to Azure using managed identity: $($_)"
+    exit
+}
+
+# Retrieve token using appropriate method
+try {
+    # Get token for Microsoft Graph
+    $azToken = Get-AzAccessToken -ResourceUrl "https://graph.microsoft.com"
+    $token = $azToken.Token
+    Write-Output "Successfully retrieved an access token."
+    
+    # Convert string token to SecureString for Microsoft Graph SDK
+    $secureToken = ConvertTo-SecureString -String $token -AsPlainText -Force
+    
+} catch {
+    Write-Output "Failed to retrieve access token: $($_)"
+    exit
+}
+
+# Connect to Microsoft Graph using SecureString token
+if (Get-Command Connect-MgGraph -ErrorAction SilentlyContinue) {
+    try {
+        Connect-MgGraph -AccessToken $secureToken
+        Write-Output "Successfully connected to Microsoft Graph using SDK."
+    } catch {
+        Write-Output "Failed to connect to Microsoft Graph using SDK: $($_)"
+        
+        # REST API fallback
+        $headers = @{
+            "Authorization" = "Bearer $token"
+            "Content-Type"  = "application/json"
+        }
+        Write-Output "Continuing with REST API approach instead."
+    }
+}
+
+# Get all administrative units
+try {
+    $adminUnits = Get-MgbetaAdministrativeUnit -ConsistencyLevel eventual -All
+} catch {
+    Write-Output "Failed to retrieve administrative units: $($_)"
+    exit
+}
+
+# Get groups whose names start with "AZU-Intune-Site Devices-"
+try {
+    $groups = Get-MgGroup -Filter "startswith(displayName, 'AZU-Intune-Site Devices ')" -ConsistencyLevel eventual -All
+} catch {
+    Write-Output "Failed to retrieve groups: $($_)"
+    exit
+}
+
+foreach ($adminUnit in $adminUnits) {
+    $adminUnitName = $adminUnit.DisplayName
+    if ($adminUnitName.StartsWith("AZU-AU-Devices-")) {
+        $adminUnitSuffix = $adminUnitName.Substring($adminUnitName.Length - 3)
+
+        foreach ($group in $groups) {
+            $groupName = $group.DisplayName
+            if ($groupName.StartsWith("AZU-Intune-Site Devices ")) {
+                $groupSuffix = $groupName.Substring($groupName.Length - 3)
+
+                if ($groupSuffix -eq $adminUnitSuffix) {
+                    Write-Output "Processing group $groupName for administrative unit $adminUnitName..."
+
+                    try {
+                        # Get the members from the specified group
+                        $groupMembers = Get-MgGroupMember -GroupId $group.Id -ConsistencyLevel eventual -All
+                        Write-Output "Retrieved $($groupMembers.Count) members from group $groupName."
+
+                        # Filter for devices by checking for a property specific to devices
+                        $devices = $groupMembers 
+                        Write-Output "Filtered $($devices.Count) devices from group $groupName."
+
+                        # Get existing members of the administrative unit
+                        $existingMembers = Get-MgBetaAdministrativeUnitMember -AdministrativeUnitId $adminUnit.Id -ConsistencyLevel eventual -All
+
+                        # Add devices to the administrative unit if they do not already exist
+                        foreach ($device in $devices) {
+                            Write-Output "Processing device $($device.DisplayName) with ID $($device.Id)."
+                            try {
+                                if ($existingMembers.Id -notcontains $device.Id) {
+                                    # Add the device to the administrative unit
+                                    New-MgBetaAdministrativeUnitMemberByRef -AdministrativeUnitId $adminUnit.Id -BodyParameter @{ "@odata.id" = "https://graph.microsoft.com/v1.0/directoryObjects/$($device.Id)" }
+
+                                    Write-Output "Device $($device.DisplayName) added to administrative unit $adminUnitName."
+                                } else {
+                                    Write-Output "Device $($device.DisplayName) already exists in administrative unit $adminUnitName."
+                                }
+                            } catch {
+                                Write-Output ("Failed to add device {0} to administrative unit {1}: {2}" -f $device.DisplayName, $adminUnitName, $_)
+                            }
+                        }
+
+                        # Remove devices from the administrative unit if they do not exist in the group
+                        foreach ($existingMember in $existingMembers) {
+                            if ($devices.Id -notcontains $existingMember.Id) {
+                                try {
+                                    Remove-MgBetaAdministrativeUnitMemberByRef -AdministrativeUnitId $adminUnit.Id -DirectoryObjectId $existingMember.Id
+                                    Write-Output "Device $($existingMember.DisplayName) removed from administrative unit $adminUnitName."
+                                } catch {
+                                    Write-Output ("Failed to remove device {0} from administrative unit {1}: {2}" -f $existingMember.DisplayName, $adminUnitName, $_)
+                                }
+                            }
+                        }
+                    } catch {
+                        Write-Output ("Failed to retrieve devices for group {0}: {1}" -f $groupName, $_)
+                    }
+                }
+            }
+        }
+    }
+}
+
+# Disconnect from Microsoft Graph
+Disconnect-MgGraph

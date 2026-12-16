@@ -1,0 +1,202 @@
+# Import required modules
+#Import-Module Microsoft.Graph.Authentication
+#Import-Module Microsoft.Graph.Applications
+#Import-Module Microsoft.Graph.Beta.Identity.DirectoryManagement
+#Import-Module Microsoft.Graph.Beta
+#Import-Module Microsoft.Graph
+#Import-Module Az.Accounts
+
+# Connect to Azure using managed identity
+try {
+    Connect-AzAccount -Identity
+    Write-Output "Connected to Azure using managed identity."
+} catch {
+    Write-Output "Failed to connect to Azure using managed identity: $($_)"
+    exit
+}
+
+# Retrieve the token for Microsoft Graph
+try {
+    $azToken = Get-AzAccessToken -ResourceUrl "https://graph.microsoft.com" -AsSecureString
+    if ($azToken.Token -is [securestring]) {
+        $token = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+                    [Runtime.InteropServices.Marshal]::SecureStringToBSTR($azToken.Token))
+    } else {
+        $token = $azToken.Token
+    }
+    Write-Output "Successfully retrieved an access token."
+} catch {
+    Write-Output "Failed to retrieve access token: $($_)"
+    exit
+}
+
+# Set the headers for all Graph REST calls
+$headers = @{
+    "Authorization" = "Bearer $token"
+    "Content-Type"  = "application/json"
+}
+
+# Get the Administrative Unit directly by its known ID
+$adminUnitId = "d83c92b2-ee44-4007-baa7-2824a9a5a8d3"
+$adminUnitUri = "https://graph.microsoft.com/beta/directory/administrativeUnits/$adminUnitId"
+
+try {
+    $targetAdminUnit = Invoke-RestMethod -Uri $adminUnitUri -Method GET -Headers $headers
+    Write-Output "Using administrative unit '$($targetAdminUnit.displayName)' (ID: $($targetAdminUnit.id))."
+} catch {
+    Write-Output "Failed to retrieve administrative unit with ID '$adminUnitId': $($_)"
+    exit
+}
+
+# Get the source group by its exact display name
+$groupName = "AZU-EMEA-Users"
+$groupUri = "https://graph.microsoft.com/v1.0/groups?`$filter=displayName eq '$groupName'"
+try {
+    $groupResult = Invoke-RestMethod -Uri $groupUri -Method GET -Headers $headers
+    if ($groupResult.value.Count -eq 0) {
+        Write-Output "Group '$groupName' was not found."
+        exit
+    }
+    $group = $groupResult.value[0]
+    Write-Output "Retrieved group '$($group.displayName)' (ID: $($group.id))."
+} catch {
+    Write-Output "Failed to retrieve group '$groupName': $($_)"
+    exit
+}
+
+# Retrieve users from the group, including those in nested groups
+$groupMembersUri = "https://graph.microsoft.com/v1.0/groups/$($group.id)/members?`$top=999"
+try {
+    $groupMembersResult = Invoke-RestMethod -Uri $groupMembersUri -Method GET -Headers $headers
+    $directMembers = $groupMembersResult.value
+    Write-Output "Retrieved $($directMembers.Count) direct members from group '$($group.displayName)'."
+} catch {
+    Write-Output "Failed to retrieve members for the group: $($_)"
+    exit
+}
+
+# Initialize an array for all user members
+$allUserMembers = @()
+
+foreach ($member in $directMembers) {
+    if ($member.'@odata.type' -eq "#microsoft.graph.user") {
+        $allUserMembers += $member
+    }
+    elseif ($member.'@odata.type' -eq "#microsoft.graph.group") {
+        $nestedGroupUri = "https://graph.microsoft.com/v1.0/groups/$($member.id)/members?`$top=999"
+        try {
+            $nestedResult = Invoke-RestMethod -Uri $nestedGroupUri -Method GET -Headers $headers
+            $nestedUsers = $nestedResult.value | Where-Object { $_.'@odata.type' -eq "#microsoft.graph.user" }
+            Write-Output "Retrieved $($nestedUsers.Count) users from nested group '$($member.displayName)'."
+            $allUserMembers += $nestedUsers
+        } catch {
+            Write-Output "Failed to retrieve members for nested group '$($member.displayName)': $($_)"
+        }
+    }
+}
+
+Write-Output "Total user members collected: $($allUserMembers.Count)"
+
+# Build a hashtable of user member IDs from the group for later comparison
+$groupMemberIds = @{} 
+foreach ($user in $allUserMembers) {
+    $groupMemberIds[$user.id] = $true
+}
+
+# Get existing members of the administrative unit
+$adminMembersUri = "https://graph.microsoft.com/beta/directory/administrativeUnits/$adminUnitId/members?`$top=999"
+try {
+    $adminMembersResult = Invoke-RestMethod -Uri $adminMembersUri -Method GET -Headers $headers
+    $adminMembers = $adminMembersResult.value
+    Write-Output "Retrieved $($adminMembers.Count) members from administrative unit '$($targetAdminUnit.displayName)'."
+} catch {
+    Write-Output "Failed to retrieve members for the administrative unit: $($_)"
+    exit
+}
+
+$adminMemberIds = @{}
+foreach ($member in $adminMembers) {
+    $adminMemberIds[$member.id] = $true
+}
+
+# For each group user not in the administrative unit, add the user
+foreach ($user in $allUserMembers) {
+    if (-not $adminMemberIds.ContainsKey($user.id)) {
+        # Double-check if user is already a member before trying to add them
+        $checkMemberUri = "https://graph.microsoft.com/beta/directory/administrativeUnits/$adminUnitId/members?`$filter=id eq '$($user.id)'"
+        try {
+            $checkResult = Invoke-RestMethod -Uri $checkMemberUri -Method GET -Headers $headers
+            if ($checkResult.value.Count -gt 0) {
+                Write-Output "User '$($user.displayName)' is already in the administrative unit (detected by double-check)."
+                # Add to our tracking hashtable to avoid future attempts
+                $adminMemberIds[$user.id] = $true
+                continue
+            }
+        }
+        catch {
+            # Continue with the add operation if the check fails
+            Write-Output "Membership check failed for user '$($user.displayName)', proceeding with add operation."
+        }
+        
+        # Proceed with add operation
+        $addMemberUri = "https://graph.microsoft.com/beta/directory/administrativeUnits/$adminUnitId/members/`$ref"
+        $body = @{
+            "@odata.id" = "https://graph.microsoft.com/beta/users/$($user.id)"
+        } | ConvertTo-Json
+        
+        try {
+            Invoke-RestMethod -Uri $addMemberUri -Method POST -Headers $headers -Body $body
+            Write-Output "Added user '$($user.displayName)' (ID: $($user.id)) to administrative unit."
+        } catch {
+            $errorContent = $null
+            try {
+                $errorContent = $_.ErrorDetails.Message | ConvertFrom-Json
+            } catch {
+            }
+            
+            if ($errorContent -and 
+                $errorContent.error.code -eq "Request_BadRequest" -and 
+                $errorContent.error.details -and 
+                $errorContent.error.details[0].code -eq "ObjectConflict") {
+                
+                Write-Output "Detected deletedMembers conflict for user '$($user.displayName)' - attempting cleanup..."
+                
+                $cleanupUri = "https://graph.microsoft.com/beta/directory/administrativeUnits/$adminUnitId/deletedMembers/$($user.id)/`$ref"
+                try {
+                    Invoke-RestMethod -Uri $cleanupUri -Method DELETE -Headers $headers
+                    Write-Output "Successfully removed '$($user.displayName)' from deletedMembers."
+                    
+                    Start-Sleep -Seconds 2
+                    try {
+                        Invoke-RestMethod -Uri $addMemberUri -Method POST -Headers $headers -Body $body
+                        Write-Output "Successfully added '$($user.displayName)' after deletedMembers cleanup."
+                    } catch {
+                        Write-Output "Failed to add user '$($user.displayName)' after deletedMembers cleanup: $($_)"
+                    }
+                } catch {
+                    Write-Output "Failed to clean up deletedMembers for '$($user.displayName)': $($_)"
+                }
+            } else {
+                Write-Output "Failed to add user '$($user.displayName)' (ID: $($user.id)): $($_)"
+            }
+        }
+    } else {
+        Write-Output "User '$($user.displayName)' (ID: $($user.id)) is already in the administrative unit."
+    }
+}
+
+# For each administrative unit member not in the group, remove that member
+foreach ($member in $adminMembers) {
+    if (-not $groupMemberIds.ContainsKey($member.id)) {
+        $removeMemberUri = "https://graph.microsoft.com/beta/directory/administrativeUnits/$adminUnitId/members/$($member.id)/`$ref"
+        try {
+            Invoke-RestMethod -Uri $removeMemberUri -Method DELETE -Headers $headers
+            Write-Output "Removed member '$($member.displayName)' (ID: $($member.id)) from administrative unit."
+        } catch {
+            Write-Output "Failed to remove member '$($member.displayName)' (ID: $($member.id)): $($_)"
+        }
+    }
+}
+
+# Disconnect from Microsoft Graph
+#Disconnect-MgGraph
