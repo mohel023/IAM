@@ -1,112 +1,85 @@
-# Unites administratives : connexion Graph deleguee
+# Unites administratives : logique originale, connexion Graph deleguee
 
-Les nouvelles versions .ps1 utilisent votre application enregistree et votre compte avec MFA :
-Connect-MgGraph -TenantId ... -ClientId ... -Scopes ...
-Aucun compte Automation, Managed Identity, secret client ou certificat n'est necessaire pour cette connexion interactive. Les anciens .txt sont conserves comme reference ; executer les .ps1.
+Les trois .txt sont les originaux fournis. Les trois .ps1 de meme nom reprennent maintenant leur logique de selection, matching et reconciliation. La version precedente imposait des CSV et changeait la recherche des membres ; cette approche a ete retiree des trois scripts.
 
-## Permissions deleguees
-Configurer Microsoft Graph > Delegated permissions sur la meme application et faire accorder le consentement administrateur requis.
+## Logique reellement presente dans les originaux
 
-| Script | Permissions demandees |
-|---|---|
-| New-AdministrativeUnits.ps1 | AdministrativeUnit.ReadWrite.All |
-| Entra-AU-Users-Import.ps1 | AdministrativeUnit.ReadWrite.All, Group.Read.All |
-| Entra-AU-Device-Import.ps1 | AdministrativeUnit.ReadWrite.All, Group.Read.All |
-| Copy_Devices_From_Users_To_Device_Groups.ps1 | Group.Read.All, GroupMember.ReadWrite.All, Device.Read.All, DeviceManagementManagedDevices.Read.All |
+| Script | Source | Matching / destination | Objets ecrits |
+|---|---|---|---|
+| Copy_Devices_From_Users_To_Device_Groups.ps1 | Groupes AZU-Intune-Site Users, membres directs ; appareils Intune relies par userPrincipalName | Suffixe complet apres le prefixe utilisateurs, reutilise apres AZU-Intune-Site Devices | Ajout/retrait des appareils dans les groupes appareils |
+| Entra-AU-Device-Import.ps1 | Membres directs des groupes AZU-Intune-Site Devices (espace final) | Trois derniers caracteres du groupe et de l'UA AZU-AU-DEVICES- | Ajout/retrait des membres dans les UA appareils |
+| Entra-AU-Users-Import.ps1 | Groupe AZU-EMEA-Users, utilisateurs directs et utilisateurs de ses groupes enfants directs | UA cible designee par ID | Ajout/retrait des utilisateurs dans l'UA cible |
 
-Les droits effectifs dependent aussi des roles du compte connecte. Pour la creation et gestion des UA ordinaires, Microsoft documente Privileged Role Administrator ou un role personnalise approprie ; activer votre attribution PIM si necessaire. Les affectations de roles aux UA ne sont pas creees par ces scripts. Group.Read.All sert ici a lire les groupes sources et leurs membres ; seuls les IDs/types sont requis pour peupler une UA. Les appartenances masquees exigent Member.Read.Hidden en supplement et ne sont pas configurees automatiquement.
+Aucun des scripts d'origine n'ajoute le groupe source lui-meme comme membre de l'UA. Le groupe sert a calculer les objets a copier.
+Le commentaire "Filter for devices" du script appareils ne filtrait rien : $devices = $groupMembers. Cette affectation est conservee, donc employer des groupes sources dedies aux appareils.
 
-Authentification : conserver la configuration existante si Connect-MgGraph fonctionne deja. Si necessaire, verifier la plateforme Mobile and desktop applications, la redirection http://localhost et, pour WAM, ms-appx-web://Microsoft.AAD.BrokerPlugin/CLIENT_ID. -UseDeviceCode est une option uniquement si les strategies du tenant l'autorisent. Les scripts verifient TenantId, ClientId, AuthType et scopes avant traitement.
+## Ce qui change
+- Connexion Connect-MgGraph -TenantId -ClientId -Scopes, avec le compte utilisateur et sa MFA.
+- Plus de Connect-AzAccount -Identity, Get-AzAccessToken, IDENTITY_ENDPOINT ni jeton Bearer extrait.
+- Invoke-MgGraphRequest gere le transport authentifie et le renouvellement du jeton.
+- Les anciens noms de cmdlets beta sont remplaces par les endpoints equivalentes. Les lectures qui utilisaient -All gardent leur pagination.
+- Prefixes parametrables ; comparaison du prefixe UA sans distinction de casse pour accepter AZU-AU-DEVICES- et AZU-AU-Devices-.
+- -Code JOI limite le pilote pour les deux scripts par site. Sans -Code : perimetre original complet.
+- L'ID d'UA utilisateurs n'est plus fige sur l'ancien tenant : -AdministrativeUnitId est obligatoire.
+- Simulation par defaut. -Apply execute les ajouts. -Apply -AllowRemovals execute aussi les retraits calcules par l'original.
+Ces deux protections d'execution ne changent pas les calculs de matching ou de differences. Les messages sont prefixes par le mode d'execution ; les lignes [SIMULATION] ou [PRESERVED] ne signifient pas une ecriture reelle.
 
-## Preparation
-PowerShell 5.1 ou 7 avec Microsoft.Graph.Authentication :
-```powershell
-Install-Module Microsoft.Graph.Authentication -Scope CurrentUser
-```
-
-Copier AdministrativeUnits.example.csv vers AdministrativeUnits.local.csv. Remplacer les noms d'UA et les SourceGroupId par les vrais Object ID des groupes du tenant cible. MemberType vaut user ou device. Les exemples sont des placeholders, pas des donnees client.
-
-Chaque ligne associe explicitement une UA a un groupe source. Le matching automatique sur les trois dernieres lettres des noms a ete remplace pour eviter les collisions. Pour une meme UA, une ligne user et une ligne device peuvent coexister lors des imports separes, mais la creation exige un nom unique par ligne (utiliser un CSV de creation deduplique).
-
-Pour creer uniquement, un CSV contenant seulement la colonne AdministrativeUnitName suffit. La creation ne requiert pas de SourceGroupId valide.
-
-## Execution : creer d'abord, puis peupler
+## Recuperation et pilote appareils
 ```powershell
 cd C:\Migration\System\IAM
 git pull --ff-only origin main
 cd .\UnitADMIN
-
-$tenant = 'GUID-TENANT-CIBLE'
-$app = 'GUID-APPLICATION-GRAPH-CLI'
-$map = '.\AdministrativeUnits.local.csv'
-
-# Simulation de creation, puis application apres lecture du rapport
-.\New-AdministrativeUnits.ps1 -TenantId $tenant -ClientId $app -MappingCsv $map
-.\New-AdministrativeUnits.ps1 -TenantId $tenant -ClientId $app -MappingCsv $map -Apply
-
-# Simulation de peuplement utilisateurs et appareils
-.\Entra-AU-Users-Import.ps1 -TenantId $tenant -ClientId $app -MappingCsv $map
-.\Entra-AU-Device-Import.ps1 -TenantId $tenant -ClientId $app -MappingCsv $map
-
-# Application des ajouts
-.\Entra-AU-Users-Import.ps1 -TenantId $tenant -ClientId $app -MappingCsv $map -Apply
-.\Entra-AU-Device-Import.ps1 -TenantId $tenant -ClientId $app -MappingCsv $map -Apply
-```
-
-Les rapports sont ecrits sous %TEMP%\UA-Reports (ou -ReportDirectory). Lire la sortie Report/journal pour le fichier exact. Aucune donnees du tenant ne doit etre commitee.
-
-## Groupes appareils a partir des utilisateurs
-Copier DeviceGroups.example.csv vers DeviceGroups.local.csv et fournir SourceUserGroupId et TargetDeviceGroupId.
-```powershell
-.\Copy_Devices_From_Users_To_Device_Groups.ps1 -TenantId $tenant -ClientId $app -MappingCsv .\DeviceGroups.local.csv
-.\Copy_Devices_From_Users_To_Device_Groups.ps1 -TenantId $tenant -ClientId $app -MappingCsv .\DeviceGroups.local.csv -Apply
-```
-Le groupe cible doit deja exister : securite, cloud, statique, non mail-enabled, non role-assignable.
-Les appareils Intune sont relies aux utilisateurs par managedDevice.userId ; azureADDeviceId est ensuite resolu en Object ID Entra. Ce n'est pas une recherche de tous les proprietaires/enregistrements Entra ou de tous les utilisateurs partages d'un appareil. Les appareils sans utilisateur Intune associe ne sont pas selectionnes.
-
-Ordre si ce script sert a construire vos groupes appareils : synchroniser les groupes appareils, puis lancer Entra-AU-Device-Import.ps1.
-
-## Comportement et retraits
-- Simulation par defaut : -Apply est obligatoire pour toute ecriture ; -WhatIf est aussi pris en charge.
-- Toutes les pages Graph sont lues ; les utilisateurs/appareils de groupes imbriques sont lus via transitiveMembers.
-- Les membres deja presents sont conserves sans nouvel ajout.
-- Ajouts uniquement par defaut. Les retraits apparaissent comme Preserved dans le rapport.
-- Pour une reconciliation, simuler avec -RemoveStale, puis appliquer avec -Apply -RemoveStale apres examen.
-- Les retraits ne concernent que le type gere (user ou device). Les autres types restent presents.
-- Une source vide bloque les retraits. Par defaut, plus de 10 % de retraits sur le type gere bloque le traitement avant les ecritures pour cette cible ; -MaxRemovalPercent permet de fixer un seuil explicite apres verification.
-- Une erreur de lecture interrompt le traitement ; une erreur d'ajout empeche les retraits suivants pour cette cible.
-- Pas de transaction globale : les changements deja appliques aux lignes precedentes restent effectifs. Les journaux indiquent Planned puis Applied ; une ligne Planned sans Applied doit etre controlee.
-- Les UA dynamiques ou restreintes sont refusees. Les groupes dynamiques sont utilisables comme sources ; leur evaluation doit etre a jour.
-- Aucun changement des regles dynamiques, aucune attribution de role, aucun effacement d'objet annuaire.
-
-## Validation
-Test-GraphDelegated.ps1 verifie la syntaxe, les differences de membres, les doublons, la preservation des autres types, la pagination et la propagation des erreurs avec Graph simule. Il ne valide pas les permissions effectives ni les reponses de votre tenant. Realiser le premier essai sur une UA pilote.
-
-## Sources Microsoft
-- https://learn.microsoft.com/en-us/powershell/microsoftgraph/authentication-commands
-- https://learn.microsoft.com/en-us/graph/api/directory-post-administrativeunits
-- https://learn.microsoft.com/en-us/graph/api/administrativeunit-post-members
-- https://learn.microsoft.com/en-us/graph/api/group-list-transitivemembers
-- https://learn.microsoft.com/en-us/graph/api/intune-devices-manageddevice-list
-- https://learn.microsoft.com/en-us/graph/api/group-post-members
-
-
-## Generer automatiquement le CSV groupes -> UA appareils
-New-UAGroupMappingCsv.ps1 reprend la logique historique : groupes commencant par AZU-Intune-Site Devices (avec espace final), UA commencant par AZU-AU-DEVICES-, matching sur les trois derniers caracteres, sans distinction de casse. Cette convention de nommage n'est pas une liaison native Entra.
-Utiliser le CSV ayant servi a creer les UA (colonne AdministrativeUnitName).
-
-```powershell
-# Session deleguee existante, permission Group.Read.All
-# Pilote JOI uniquement
-.\New-UAGroupMappingCsv.ps1 -AdministrativeUnitsCsv .\UA-Creation.local.csv -Code JOI -OutputCsv .\UA-Pilote.local.csv
-
-# Tous les sites
-.\New-UAGroupMappingCsv.ps1 -AdministrativeUnitsCsv .\UA-Creation.local.csv -OutputCsv .\AdministrativeUnits.local.csv
-
-# Simulation du peuplement pilote
 $ctx = Get-MgContext
-.\Entra-AU-Device-Import.ps1 -TenantId $ctx.TenantId -ClientId $ctx.ClientId -MappingCsv .\UA-Pilote.local.csv
+
+# Simulation du peuplement de JOI avec le matching automatique original
+.\Entra-AU-Device-Import.ps1 -TenantId $ctx.TenantId -ClientId $ctx.ClientId -Code JOI
+
+# Application des ajouts JOI
+.\Entra-AU-Device-Import.ps1 -TenantId $ctx.TenantId -ClientId $ctx.ClientId -Code JOI -Apply
 ```
-Adapter le nom du CSV source si different. Le generateur lit toutes les pages Graph et ne modifie aucun objet du tenant. Un rapport *.control.local.csv est genere. Un groupe absent, plusieurs groupes pour un meme suffixe, ou un ID invalide bloquent le fichier final entier. Un code absent ou un CSV sans UA appareils provoque une erreur. Les UA non appareils sont ignorees.
-Si le fichier final existe deja, choisir un autre chemin ou ajouter -Force apres examen. En cas d'echec avec -Force, l'ancien fichier reste intact et ne represente pas le resultat de cette execution.
--GroupInventoryCsv permet un test hors ligne avec un inventaire Id,DisplayName ; verifier son tenant d'origine. Le generateur ne verifie pas que les UA du CSV existent deja : le script de peuplement le fait.
+Pas de CSV obligatoire. Sans -Code, toutes les UA/groupes correspondant aux prefixes seront traites.
+
+Si le groupe appareils JOI est vide, le script original ne peut ajouter aucun appareil dans l'UA. Pour l'alimenter selon la logique originale :
+```powershell
+.\Copy_Devices_From_Users_To_Device_Groups.ps1 -TenantId $ctx.TenantId -ClientId $ctx.ClientId -Code JOI
+# Puis, apres examen des appareils trouves :
+.\Copy_Devices_From_Users_To_Device_Groups.ps1 -TenantId $ctx.TenantId -ClientId $ctx.ClientId -Code JOI -Apply
+# Relancer ensuite Entra-AU-Device-Import.ps1.
+```
+
+## UA utilisateurs
+```powershell
+.\Entra-AU-Users-Import.ps1 -TenantId $ctx.TenantId -ClientId $ctx.ClientId -AdministrativeUnitId 'GUID-UA-CIBLE' -SourceGroupName 'AZU-EMEA-Users'
+# Ajouter -Apply pour les ajouts ; -Apply -AllowRemovals pour la reconciliation originale complete.
+```
+
+## Permissions deleguees et roles
+| Script | Scopes demandes |
+|---|---|
+| Appareils vers UA | AdministrativeUnit.ReadWrite.All, Group.Read.All |
+| Utilisateurs vers UA | AdministrativeUnit.ReadWrite.All, Group.Read.All, User.Read.All |
+| Utilisateurs -> appareils Intune -> groupes appareils | Group.Read.All, GroupMember.ReadWrite.All, Device.Read.All, DeviceManagementManagedDevices.Read.All, User.Read.All |
+
+Le compte doit aussi disposer des roles permettant les operations, actives via PIM si necessaire. Les scopes seuls ne remplacent pas ces roles. Les scripts ne modifient pas les permissions ou affectations de roles.
+Le flux de connexion existant est reutilise si tenant, application et scopes correspondent ; -UseDeviceCode est optionnel si autorise par les strategies du tenant.
+
+## Limites originales conservees, a examiner avant les retraits
+- Utilisateurs : un seul niveau de groupes imbriques, pas de suivi des nextLink dans ce script original. Ne pas activer les retraits sur des inventaires potentiellement incomplets.
+- Appareils vers UA : membres directs, pas de parcours recursif. Tous les membres existants absents de la source entrent dans le calcul des retraits, pas seulement les appareils.
+- Groupes appareils : association Intune par UPN, pas par userId, et membres utilisateurs directs.
+- Les suffixes ne sont pas verifies pour unicite dans les originaux. Une collision de suffixe peut faire traiter plusieurs groupes pour une meme UA.
+- Le comportement de poursuite apres certaines erreurs vient des originaux ; il n'y a pas de transaction globale.
+- Un groupe vide peut entrainer le calcul d'un vidage d'UA dans le script appareils. Les suppressions effectives restent bloquees sans -AllowRemovals.
+- Des branches beta et un traitement deletedMembers du script utilisateurs sont conserves ; ils ne sont pas valides par un test sur votre tenant.
+Les tests automatiques utilisent des mocks, aucune operation sur un tenant reel.
+
+## Creation des UA et outils facultatifs
+New-AdministrativeUnits.ps1 conserve son CSV de noms et le module GraphDelegated.psm1.
+New-UAGroupMappingCsv.ps1 reste disponible pour un inventaire de correspondances ; il n'est plus requis pour les trois scripts originaux.
+Les anciens AdministrativeUnits.example.csv et DeviceGroups.example.csv restent des exemples historiques de la premiere adaptation.
+Les CSV locaux et sorties doivent rester hors des commits.
+
+## Sources
+- https://learn.microsoft.com/en-us/powershell/microsoftgraph/authentication-commands
+- https://learn.microsoft.com/en-us/graph/api/administrativeunit-post-members
+- https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/administrative-units
