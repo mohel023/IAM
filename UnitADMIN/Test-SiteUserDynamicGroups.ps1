@@ -18,7 +18,7 @@ try {
         [CmdletBinding()]
         param($Method,$Uri,$OutputType,$Body,$ContentType)
         if ($Method -eq 'GET') {
-            if ($Uri -match 'ESS') {
+            if ([uri]::UnescapeDataString($Uri) -match "Users ESS'") {
                 return [pscustomobject]@{value=@([pscustomobject]@{
                     id='existing';groupTypes=@('DynamicMembership');securityEnabled=$true;mailEnabled=$false
                     membershipRule='(user.extensionAttribute7 -startsWith "ESS")';membershipRuleProcessingState='On'
