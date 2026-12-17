@@ -83,3 +83,21 @@ Les CSV locaux et sorties doivent rester hors des commits.
 - https://learn.microsoft.com/en-us/powershell/microsoftgraph/authentication-commands
 - https://learn.microsoft.com/en-us/graph/api/administrativeunit-post-members
 - https://learn.microsoft.com/en-us/entra/identity/role-based-access-control/administrative-units
+
+
+## Creer les groupes utilisateurs dynamiques par site
+New-SiteUserDynamicGroups.ps1 lit le CSV de creation des UA appareils. Pour chaque nom AZU-AU-DEVICES-CODE (code de trois caracteres), il cree AZU-Intune-Site Users CODE, groupe de securite dynamique avec la regle (user.extensionAttribute7 -startsWith "CODE") et traitement On.
+Cette convention applique le modele visible de la regle source YON aux codes presents dans le CSV ; elle ne constitue pas un export complet du tenant source inaccessible.
+
+```powershell
+cd C:\Migration\System\IAM
+git pull --ff-only origin main
+cd .\UnitADMIN
+# Verification sans creation
+.\New-SiteUserDynamicGroups.ps1 -CsvPath .\UA-Creation.local.csv -WhatIf
+# Creation effective des groupes manquants
+.\New-SiteUserDynamicGroups.ps1 -CsvPath .\UA-Creation.local.csv
+```
+Le script reutilise votre application et session deleguee du tenant cible, et demande Group.ReadWrite.All si necessaire. Le compte doit avoir les droits de creation des groupes et le consentement requis. Aucun secret ou certificat. Seul Microsoft.Graph.Authentication est requis.
+Les noms existants sont controles : AlreadyCompliant si meme type, meme regle et traitement On ; ExistingPaused si meme definition mais traitement non actif ; ExistingNeedsReview si conflit de nom/type/regle ou doublon. Aucune modification des groupes existants. Failed signale une erreur pour un site ; les sites precedents peuvent deja avoir ete crees.
+Sans -WhatIf, les groupes manquants sont effectivement crees. Leur appartenance est ensuite calculee par Entra : extensionAttribute7 doit etre synchronise dans le cloud. La regle ne filtre pas extensionAttribute12 ou accountEnabled, conformement au modele source visible. Aucun membre n'est ajoute manuellement et aucune UA n'est creee par ce script.
