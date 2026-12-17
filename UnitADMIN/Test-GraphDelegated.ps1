@@ -42,3 +42,5 @@ if ($empty.Count) { throw 'Empty plan failed.' }
     if (-not $caught) { throw 'Unexpected pagination host must be rejected.' }
 }
 Write-Host 'PASS: syntax, deduplication, membership type preservation, empty plan, pagination, read failure propagation, pagination host validation.'
+
+& (Join-Path $PSScriptRoot 'Test-UAGroupMappingCsv.ps1')
