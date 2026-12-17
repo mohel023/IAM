@@ -89,3 +89,24 @@ Test-GraphDelegated.ps1 verifie la syntaxe, les differences de membres, les doub
 - https://learn.microsoft.com/en-us/graph/api/group-list-transitivemembers
 - https://learn.microsoft.com/en-us/graph/api/intune-devices-manageddevice-list
 - https://learn.microsoft.com/en-us/graph/api/group-post-members
+
+
+## Generer automatiquement le CSV groupes -> UA appareils
+New-UAGroupMappingCsv.ps1 reprend la logique historique : groupes commencant par AZU-Intune-Site Devices (avec espace final), UA commencant par AZU-AU-DEVICES-, matching sur les trois derniers caracteres, sans distinction de casse. Cette convention de nommage n'est pas une liaison native Entra.
+Utiliser le CSV ayant servi a creer les UA (colonne AdministrativeUnitName).
+
+```powershell
+# Session deleguee existante, permission Group.Read.All
+# Pilote JOI uniquement
+.\New-UAGroupMappingCsv.ps1 -AdministrativeUnitsCsv .\UA-Creation.local.csv -Code JOI -OutputCsv .\UA-Pilote.local.csv
+
+# Tous les sites
+.\New-UAGroupMappingCsv.ps1 -AdministrativeUnitsCsv .\UA-Creation.local.csv -OutputCsv .\AdministrativeUnits.local.csv
+
+# Simulation du peuplement pilote
+$ctx = Get-MgContext
+.\Entra-AU-Device-Import.ps1 -TenantId $ctx.TenantId -ClientId $ctx.ClientId -MappingCsv .\UA-Pilote.local.csv
+```
+Adapter le nom du CSV source si different. Le generateur lit toutes les pages Graph et ne modifie aucun objet du tenant. Un rapport *.control.local.csv est genere. Un groupe absent, plusieurs groupes pour un meme suffixe, ou un ID invalide bloquent le fichier final entier. Un code absent ou un CSV sans UA appareils provoque une erreur. Les UA non appareils sont ignorees.
+Si le fichier final existe deja, choisir un autre chemin ou ajouter -Force apres examen. En cas d'echec avec -Force, l'ancien fichier reste intact et ne represente pas le resultat de cette execution.
+-GroupInventoryCsv permet un test hors ligne avec un inventaire Id,DisplayName ; verifier son tenant d'origine. Le generateur ne verifie pas que les UA du CSV existent deja : le script de peuplement le fait.
