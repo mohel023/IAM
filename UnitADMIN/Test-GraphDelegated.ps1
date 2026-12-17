@@ -46,3 +46,5 @@ Write-Host 'PASS: syntax, deduplication, membership type preservation, empty pla
 & (Join-Path $PSScriptRoot 'Test-UAGroupMappingCsv.ps1')
 
 & (Join-Path $PSScriptRoot 'Test-OriginalLogic.ps1')
+
+& (Join-Path $PSScriptRoot 'Test-SiteUserDynamicGroups.ps1')
