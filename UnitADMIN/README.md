@@ -101,3 +101,8 @@ cd .\UnitADMIN
 Le script reutilise votre application et session deleguee du tenant cible, et demande Group.ReadWrite.All si necessaire. Le compte doit avoir les droits de creation des groupes et le consentement requis. Aucun secret ou certificat. Seul Microsoft.Graph.Authentication est requis.
 Les noms existants sont controles : AlreadyCompliant si meme type, meme regle et traitement On ; ExistingPaused si meme definition mais traitement non actif ; ExistingNeedsReview si conflit de nom/type/regle ou doublon. Aucune modification des groupes existants. Failed signale une erreur pour un site ; les sites precedents peuvent deja avoir ete crees.
 Sans -WhatIf, les groupes manquants sont effectivement crees. Leur appartenance est ensuite calculee par Entra : extensionAttribute7 doit etre synchronise dans le cloud. La regle ne filtre pas extensionAttribute12 ou accountEnabled, conformement au modele source visible. Aucun membre n'est ajoute manuellement et aucune UA n'est creee par ce script.
+
+
+## Demande d’hébergement Azure Functions
+
+- [Mail de demande de création de la Function App](Azure-Function-Intune-Device-Groups-Mail.md) : population planifiée des groupes appareils à partir des groupes utilisateurs et des UPN Intune. Adaptation, identité applicative et pilote à valider avant déploiement.
