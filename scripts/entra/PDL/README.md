@@ -34,3 +34,16 @@ Documentation : https://learn.microsoft.com/en-us/entra/identity/hybrid/connect/
 ## Validation et données
 Scripts relus statiquement ; exécution Graph/AD à valider dans l'environnement cible. Aucun test de production n'est effectué par leur publication.
 Conserver CSV, journaux et rapports dans un emplacement protégé hors du dépôt. Aucun identifiant client n'est inclus dans ces scripts.
+
+## Compter les PDL cloud par valeur
+
+`Get-CloudPDLCounts.ps1` affiche le total, le nombre de PDL renseignes/vides et la repartition par valeur. Lecture seule, tous les utilisateurs du tenant (invites compris), sans filtre migration. Les valeurs sont normalisees en majuscules et les espaces de bord retires. Un tenant vide donne trois compteurs a zero.
+
+Installer au besoin les modules Microsoft.Graph.Authentication et Microsoft.Graph.Users. Utiliser l'application de lecture approuvee, avec permission deleguee User.Read.All consentie. Le script ne se connecte pas et ne demande aucun consentement ; il verifie que la session est deleguee et correspond aux deux identifiants fournis. Le controle local du ClientId est un garde-fou, pas une restriction d'acces au niveau du tenant.
+
+```powershell
+Connect-MgGraph -TenantId '<GUID-TENANT-CIBLE>' -ClientId '<GUID-APPLICATION-APPROUVEE>' -Scopes 'User.Read.All' -ContextScope Process
+.\Get-CloudPDLCounts.ps1 -TenantId '<GUID-TENANT-CIBLE>' -ClientId '<GUID-APPLICATION-APPROUVEE>'
+```
+
+Aucun compte, PDL ou fichier n'est modifie. Aucun identifiant client ni resultat de production n'est publie. Relecture statique uniquement ; execution Graph non realisee lors de la publication.
