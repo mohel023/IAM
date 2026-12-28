@@ -10,3 +10,5 @@ CA émettrice Cloud PKI rattachée à AD CS par signature interne de CSR. Aucun 
 - [Mail de prérequis VM et ouvertures réseau Cloud PKI BYOCA](Cloud-PKI-BYOCA-Prerequis-VM-Flux-Mail.md)
 
 - [English response: ClearPass certificates and Intune integration](ClearPass-Certificates-Intune-Response-EN.md)
+
+- [Consolidated English response after Wi-Fi configuration review](ClearPass-WiFi-PKI-Consolidated-Response-EN.md) : EAP-TLS scope, Guest portal DNS/certificate dependencies, RADIUS mapping and test readiness. Updates the earlier draft; target design remains to be validated.
